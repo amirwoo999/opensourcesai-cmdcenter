@@ -8,6 +8,7 @@
 // explicit `available` flag and a reason when it is false.
 
 import { toGb } from "../units.js";
+import { buildLlamacpp } from "./report.js";
 
 const pct = (value) => {
   if (!Number.isFinite(value)) return null;
@@ -591,6 +592,7 @@ export function buildLivePayload(telemetry) {
     sampledAt: telemetry.sampledAt,
     gauges: buildGauges(telemetry),
     loaded: buildLoaded(telemetry),
+    llamacpp: buildLlamacpp(telemetry.llamacpp),
     // Raw enough to compute with. The VRAM gauge carries a percentage and a
     // display string; deciding whether a model will fit needs the numbers
     // themselves, and null when they are not knowable.

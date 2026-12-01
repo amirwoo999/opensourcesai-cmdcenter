@@ -106,6 +106,9 @@ test("publishing carries provenance and only CI can do it", async () => {
 const NETWORK_CAPABLE = [
   path.join("collect", "ollama.js"),
   path.join("collect", "telemetry.js"),
+  // llama.cpp discovery: probes loopback ports only, endpoint built from a
+  // port number exactly like chat/openai.js. The URL guard below binds it.
+  path.join("collect", "llamacpp.js"),
   path.join("actions", "ollama.js"),
   // The inference surface (MAINTAINING §4b): the relays stream to the local
   // runtimes (Ollama's /api/chat, an OpenAI-compatible /v1/chat/completions),

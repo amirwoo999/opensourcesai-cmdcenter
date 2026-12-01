@@ -90,6 +90,25 @@ export function renderReport(report) {
     }
   }
 
+  lines.push("\nLLAMA.CPP");
+  const llama = report.llamacpp;
+  if (!llama || !llama.detected) {
+    lines.push(label("status", `no server found (checked ports ${(llama?.probedPorts ?? []).join(", ") || "none"})`));
+  } else {
+    for (const server of llama.servers) {
+      const slots = server.totalSlots == null ? "" : `, ${server.busySlots ?? "?"}/${server.totalSlots} slots busy`;
+      lines.push(label(`port ${server.port}`, `${server.kind}${server.status === "loading" ? " (loading)" : ""}${slots}`));
+      if (server.build) lines.push(label("  build", server.build));
+      for (const m of server.models) {
+        const bits = [m.status ?? "unknown"];
+        if (m.sizeGb != null) bits.push(`${m.sizeGb} GB`);
+        if (m.parameterCount != null) bits.push(`${(m.parameterCount / 1e9).toFixed(1)}B params`);
+        if (m.contextLength != null) bits.push(`${m.contextLength} ctx`);
+        lines.push(label(`  ${m.name}`, bits.join(", ")));
+      }
+    }
+  }
+
   lines.push("\nSHAREABLE SUMMARY (safe to paste in public — bands only, no exact specs)");
   for (const [key, value] of Object.entries(report.exportable)) {
     lines.push(label(key, value));

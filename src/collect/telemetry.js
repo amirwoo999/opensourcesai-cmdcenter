@@ -17,6 +17,7 @@
 import os from "node:os";
 import fsp from "node:fs/promises";
 import { run } from "./exec.js";
+import { collectLlamacpp } from "./llamacpp.js";
 
 /**
  * CPU utilisation is a RATE, not an instantaneous reading: os.cpus() reports
@@ -513,16 +514,19 @@ async function loadedModels(host) {
  * @param {string} [options.storePath] Model-store path, for disk headroom.
  * @param {string} [options.sampledAt] Caller-supplied ISO timestamp.
  */
-export async function collectTelemetry({ host, storePath = null, sampledAt = null } = {}) {
+export async function collectTelemetry({ host, storePath = null, sampledAt = null, llamacppPorts = [] } = {}) {
   // Independent, so run concurrently — the whole sample is bounded by the
   // slowest probe (nvidia-smi) rather than their sum.
-  const [gpu, disk, ollama, darwin, cpuTemp, diskIo] = await Promise.all([
+  const [gpu, disk, ollama, darwin, cpuTemp, diskIo, llamacpp] = await Promise.all([
     nvidiaTelemetry(),
     diskFor(storePath),
     loadedModels(host),
     darwinMemory(),
     linuxCpuTemp(),
     linuxDiskIo(storePath),
+    // Ports only: process discovery is too slow for the poll and runs on the
+    // full collect instead. Ports it found are remembered by the collector.
+    collectLlamacpp({ explicitPorts: llamacppPorts, discover: false, timeoutMs: 1200 }),
   ]);
 
   return {
@@ -555,6 +559,7 @@ export async function collectTelemetry({ host, storePath = null, sampledAt = nul
     // same way about its first poll.
     diskIo,
     ollama,
+    llamacpp,
   };
 }
 

@@ -2890,6 +2890,70 @@ function renderLoaded(live) {
   body.append(list);
 }
 
+// llama.cpp servers on this machine, refreshed every poll. llama-server does
+// not report VRAM residency the way Ollama's /api/ps does, so this panel shows
+// what it CAN verify: which models each server has, their size, parameters,
+// context window and how many request slots are busy.
+function formatParams(n) {
+  if (n === null || n === undefined) return null;
+  return n >= 1e9 ? (Math.round(n / 1e8) / 10) + "B params" : (Math.round(n / 1e5) / 10) + "M params";
+}
+
+function renderLlamacpp(live) {
+  const body = document.getElementById("llamacpp-body");
+  if (!body) return;
+  body.textContent = "";
+  const llama = live.llamacpp || { detected: false, servers: [], probedPorts: [] };
+  const servers = llama.servers || [];
+
+  const loadedCount = servers.reduce(function (n, s) { return n + s.models.filter(function (m) { return m.loaded; }).length; }, 0);
+  const summary = el("div", "loaded-summary" + (servers.length ? "" : " offline"));
+  const main = el("div", "loaded-summary-main");
+  const copy = el("div");
+  copy.append(
+    el("div", "loaded-summary-label", "llama.cpp"),
+    el("div", "loaded-summary-title", servers.length
+      ? servers.length + " server" + (servers.length === 1 ? "" : "s") + " running"
+      : "No llama.cpp server found"),
+    el("div", "loaded-summary-detail", servers.length
+      ? "llama.cpp does not report how much of a model is in VRAM, so residency is not shown here."
+      : "Checked loopback ports " + (llama.probedPorts || []).join(", ") + ". Start llama-server, or pass --llamacpp-port for another port."),
+  );
+  main.append(copy, el("div", "loaded-summary-value", servers.length ? String(loadedCount) : "none"));
+  summary.append(main);
+  const chips = el("div", "loaded-summary-chips");
+  for (const s of servers) {
+    chips.append(el("span", null, "port " + s.port + (s.kind === "llama.cpp" ? "" : " (OpenAI-compatible)")));
+  }
+  if (servers.length) summary.append(chips);
+  body.append(summary);
+  if (!servers.length) return;
+
+  const list = el("div", "loaded-list");
+  for (const s of servers) {
+    for (const m of s.models) {
+      const item = el("div", "loaded-item");
+      const info = el("div");
+      info.append(el("div", "loaded-name", m.name));
+      const metrics = el("div", "loaded-metrics");
+      metrics.append(el("span", null, "127.0.0.1:" + s.port));
+      if (m.sizeGb !== null) metrics.append(el("span", null, m.sizeGb + " GB"));
+      const params = formatParams(m.parameterCount);
+      if (params) metrics.append(el("span", null, params));
+      if (m.contextLength !== null) metrics.append(el("span", null, "context " + m.contextLength.toLocaleString()));
+      else if (m.trainedContextLength !== null) metrics.append(el("span", null, "trained context " + m.trainedContextLength.toLocaleString()));
+      if (s.totalSlots !== null) metrics.append(el("span", null, (s.busySlots === null ? "?" : s.busySlots) + " / " + s.totalSlots + " slots busy"));
+      const stateClass = m.loaded ? "resident-state" : m.status === "loading" ? "unknown-state" : "unknown-state";
+      metrics.append(el("span", "loaded-state " + stateClass, m.status || "unknown"));
+      info.append(metrics);
+      if (s.build) info.append(el("div", "explain", "llama.cpp build " + s.build + (s.routerMode ? " (router mode)" : "")));
+      item.append(info);
+      list.append(item);
+    }
+  }
+  body.append(list);
+}
+
 function installedPanel(d) {
   if (!d.installed.length) return null;
   const p = panel("Installed models");
@@ -3511,6 +3575,7 @@ async function poll() {
     recordLiveMetricHistory(live);
     renderGauges(live);
     renderLoaded(live);
+    renderLlamacpp(live);
     renderLiveStrip(live);
     setPollingVisualState(true);
     stampLiveMeta(live);
@@ -3951,6 +4016,7 @@ const VIEWS = [
       overviewSummaryPanel(d),
       livePanelShell("gauges", "Live telemetry"),
       overviewControlGrid(d),
+      livePanelShell("llamacpp", "llama.cpp servers"),
     ],
   },
   // Installed and catalog are separate views rather than one "Models" section:
@@ -4079,6 +4145,7 @@ function renderView(id) {
   if (lastLive) {
     renderGauges(lastLive);
     renderLoaded(lastLive);
+    renderLlamacpp(lastLive);
     stampLiveMeta(lastLive);
     renderSummaryLive(lastLive);
     renderInstalledLive(lastLive);

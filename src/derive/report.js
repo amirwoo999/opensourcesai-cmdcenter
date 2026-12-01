@@ -133,6 +133,38 @@ function buildOllama(capture) {
   };
 }
 
+/**
+ * llama.cpp servers found on loopback, and the models each one serves.
+ * Exported because the live payload builds the same shape from each poll.
+ * llama.cpp reports no VRAM residency, so none is claimed here.
+ */
+export function buildLlamacpp(raw) {
+  const servers = (raw?.servers ?? []).map((s) => ({
+    port: s.port,
+    kind: s.kind,
+    status: s.status,
+    build: s.build ?? null,
+    routerMode: Boolean(s.routerMode),
+    totalSlots: s.totalSlots ?? null,
+    busySlots: s.busySlots ?? null,
+    models: (s.models ?? []).map((m) => ({
+      name: m.name,
+      status: m.status ?? null,
+      loaded: Boolean(m.loaded),
+      sizeGb: m.sizeBytes != null ? toGb(m.sizeBytes) : null,
+      parameterCount: m.parameterCount ?? null,
+      contextLength: m.contextLength ?? null,
+      trainedContextLength: m.trainedContextLength ?? null,
+    })),
+  }));
+  return {
+    detected: servers.length > 0,
+    probedPorts: raw?.probedPorts ?? [],
+    servers,
+    loadedModelCount: servers.reduce((n, s) => n + s.models.filter((m) => m.loaded).length, 0),
+  };
+}
+
 /** Facts the report deliberately declines to assert on this machine. */
 function buildLimits(capture, { apple, primary, corroborated }) {
   const limits = [];
@@ -244,6 +276,7 @@ export function buildReport(capture, { generatedAt = null } = {}) {
     vramSources: { claims: claims.length, ...corroborated },
     disagreements,
     ollama: buildOllama(capture),
+    llamacpp: buildLlamacpp(capture.llamacpp),
     limits: buildLimits(capture, { apple, primary, corroborated }),
 
     // INVARIANT 1: everything in this block is a closed-vocabulary band. This

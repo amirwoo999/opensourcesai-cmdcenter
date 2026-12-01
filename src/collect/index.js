@@ -7,6 +7,7 @@
 import { CAPTURE_SCHEMA_VERSION } from "../version.js";
 import { collectGpu, collectPlatform, collectSystem } from "./gpu.js";
 import { collectOllama, resolveHost } from "./ollama.js";
+import { collectLlamacpp } from "./llamacpp.js";
 import { collectTools } from "./tools.js";
 
 /**
@@ -19,16 +20,17 @@ import { collectTools } from "./tools.js";
  *   machine changed rather than the clock. Same invariant the website's
  *   checker-result contract holds.
  */
-export async function collect({ capturedAt = null, host = resolveHost() } = {}) {
+export async function collect({ capturedAt = null, host = resolveHost(), llamacppPorts = [] } = {}) {
   // Probes are independent, so run them concurrently — on Windows the
   // PowerShell-backed ones dominate wall time and serialising them roughly
   // doubles the run.
-  const [platform, system, gpu, ollama, tools] = await Promise.all([
+  const [platform, system, gpu, ollama, tools, llamacpp] = await Promise.all([
     collectPlatform(),
     collectSystem(),
     collectGpu(),
     collectOllama(host),
     collectTools(),
+    collectLlamacpp({ explicitPorts: llamacppPorts, discover: true }),
   ]);
 
   return {
@@ -38,8 +40,9 @@ export async function collect({ capturedAt = null, host = resolveHost() } = {}) 
     system,
     gpu,
     ollama,
+    llamacpp,
     tools,
   };
 }
 
-export { collectGpu, collectPlatform, collectSystem, collectOllama, collectTools, resolveHost };
+export { collectGpu, collectPlatform, collectSystem, collectOllama, collectTools, collectLlamacpp, resolveHost };

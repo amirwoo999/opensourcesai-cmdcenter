@@ -227,14 +227,21 @@ export function createBandwidthSettings({
  * server was actually run by hand. A seam that returns the handle lets a test
  * boot the real path on an ephemeral port and close it again.
  */
-export async function startDashboard({ port = DEFAULT_PORT, llamacppPort = null } = {}) {
+export async function startDashboard({ port = DEFAULT_PORT, llamacppPort = null, llamacppPorts = [] } = {}) {
+  // --llamacpp-port may be given more than once; the legacy single value is
+  // folded in so older callers keep working.
+  const llamaPorts = [...new Set([...(llamacppPort === null ? [] : [llamacppPort]), ...llamacppPorts])];
+  const collectAll = (opts = {}) => collect({ ...opts, llamacppPorts: llamaPorts });
   const catalog = await loadCatalog();
 
   // Resolve the Ollama endpoint and model-store path ONCE at startup and close
   // over them, so each telemetry poll costs only the probes themselves rather
   // than re-deriving configuration two times a second.
   const host = resolveHost();
-  const bootstrap = await collect({ capturedAt: new Date().toISOString() });
+  const bootstrap = await collectAll({ capturedAt: new Date().toISOString() });
+  // Chat talks to one OpenAI-compatible server: the first port the user named,
+  // otherwise the first llama.cpp server found on this machine at startup.
+  const chatLlamaPort = llamaPorts[0] ?? bootstrap.llamacpp?.servers?.[0]?.port ?? null;
   const storePath = bootstrap.ollama?.modelStore?.path ?? null;
 
   // THE STORAGE WIRING (MAINTAINING §4a/§4b): the store opens here, once, and
@@ -280,7 +287,7 @@ export async function startDashboard({ port = DEFAULT_PORT, llamacppPort = null 
       // The second runtime's endpoint is built from a PORT and nothing else —
       // loopback by construction, mirroring the deliberate absence of a --host
       // flag: there is no address input to mistype or to point off-machine.
-      openAiHost: llamacppPort === null ? null : `http://127.0.0.1:${llamacppPort}`,
+      openAiHost: chatLlamaPort === null ? null : `http://127.0.0.1:${chatLlamaPort}`,
       dataDir: store.dir,
       // The ceiling arrives as a LIVE thunk, not a startup value, so a manual
       // figure entered in the Hardware view reaches the very next reply's
@@ -302,16 +309,16 @@ export async function startDashboard({ port = DEFAULT_PORT, llamacppPort = null 
   }
 
   const started = await startServer({
-    collect,
+    collect: collectAll,
     catalog,
-    telemetry: ({ sampledAt }) => collectTelemetry({ host, storePath, sampledAt }),
+    telemetry: ({ sampledAt }) => collectTelemetry({ host, storePath, sampledAt, llamacppPorts: llamaPorts }),
     actions: createActions({ host }),
     inspect: createInspect(await loadRooflineLimits(), { resultsDirectory: benchResultsDirectory() }),
     chat,
     settings,
     port,
   });
-  return { ...started, catalog, chatUnavailableReason };
+  return { ...started, catalog, chatUnavailableReason, llamacpp: bootstrap.llamacpp };
 }
 
 function usage() {
@@ -328,15 +335,17 @@ Options:
   --json        Emit the full report as JSON instead of text
   --capture     Emit the RAW capture as JSON (for fixtures and bug reports)
   --port <n>    Port for 'serve' (default ${DEFAULT_PORT})
-  --llamacpp-port <n>  Chat with an OpenAI-compatible server (llama.cpp) on
-                this loopback port, alongside Ollama. Port only, on purpose:
-                there is no host flag, so the endpoint cannot leave this machine
+  --llamacpp-port <n>  Also watch a llama.cpp server on this loopback port
+                (repeatable, or comma-separated: 8080,8090). Ports 8080-8083,
+                LLAMA_ARG_PORT and running llama-server processes are checked
+                automatically. Port only, on purpose: there is no host flag,
+                so the endpoint cannot leave this machine
   --version     Print the version
   --help        Show this help
 
 This tool talks only to AI runtimes on this machine — never to the internet.
-Its connections are Ollama on loopback (127.0.0.1:11434) and, only when
---llamacpp-port is given, an OpenAI-compatible server on that loopback port.
+Its connections are Ollama on loopback (127.0.0.1:11434) and llama.cpp
+servers on loopback ports (8080-8083 and any --llamacpp-port).
 The dashboard binds to 127.0.0.1 only and requires a per-session token. Its
 actions are loading and unloading a model; it never pulls, deletes or removes
 anything it did not itself create.`;
@@ -348,9 +357,22 @@ function parseArguments(argv) {
   const portIndex = args.indexOf("--port");
   const rawPort = portIndex === -1 ? null : args[portIndex + 1];
   const port = rawPort === null ? DEFAULT_PORT : Number(rawPort);
-  const llamacppIndex = args.indexOf("--llamacpp-port");
-  const rawLlamacpp = llamacppIndex === -1 ? null : args[llamacppIndex + 1];
-  const llamacppPort = rawLlamacpp === null ? null : Number(rawLlamacpp);
+  const llamacppPorts = [];
+  let llamacppPortValid = true;
+  args.forEach((arg, i) => {
+    if (arg !== "--llamacpp-port") return;
+    const raw = args[i + 1];
+    if (raw === undefined) {
+      llamacppPortValid = false;
+      return;
+    }
+    for (const part of String(raw).split(",")) {
+      const n = Number(part.trim());
+      if (Number.isInteger(n) && n > 0 && n < 65536) llamacppPorts.push(n);
+      else llamacppPortValid = false;
+    }
+  });
+  const llamacppPort = llamacppPorts[0] ?? null;
 
   return {
     serve: args[0] === "serve",
@@ -361,8 +383,8 @@ function parseArguments(argv) {
     port,
     portValid: Number.isInteger(port) && port > 0 && port < 65536,
     llamacppPort,
-    llamacppPortValid:
-      llamacppPort === null || (Number.isInteger(llamacppPort) && llamacppPort > 0 && llamacppPort < 65536),
+    llamacppPorts,
+    llamacppPortValid,
   };
 }
 
@@ -387,7 +409,10 @@ export async function main(argv = process.argv, stdout = process.stdout) {
       stdout.write(`Invalid --llamacpp-port value. Expected an integer between 1 and 65535.\n`);
       return 1;
     }
-    const { url, token, catalog } = await startDashboard({ port: args.port, llamacppPort: args.llamacppPort });
+    const { url, token, catalog, llamacpp } = await startDashboard({ port: args.port, llamacppPorts: args.llamacppPorts });
+    const llamaLine = llamacpp?.servers?.length
+      ? `llama.cpp: ${llamacpp.servers.map((s) => `port ${s.port} (${s.models.length} model${s.models.length === 1 ? "" : "s"})`).join(", ")}.`
+      : `llama.cpp: no server found yet (watching ports ${(llamacpp?.probedPorts ?? []).join(", ")}).`;
     stdout.write(
       [
         `OpenSourcesAI Command Center`,
@@ -401,6 +426,7 @@ export async function main(argv = process.argv, stdout = process.stdout) {
         `The page authenticates with a token generated for this session; it is`,
         `never written to disk and changes every time you start the server.`,
         `Catalog snapshot: ${catalog.source?.generatedAt ?? "unknown"} (${catalog.modelCount} models).`,
+        llamaLine,
         ``,
         `Press Ctrl+C to stop.`,
         ``,
@@ -416,7 +442,7 @@ export async function main(argv = process.argv, stdout = process.stdout) {
   // The clock is read HERE, at the top level, and passed down. Nothing in
   // collect or derive reads it, which is what keeps both snapshot-testable.
   const now = new Date().toISOString();
-  const capture = await collect({ capturedAt: now });
+  const capture = await collect({ capturedAt: now, llamacppPorts: args.llamacppPorts });
 
   if (args.capture) {
     stdout.write(`${JSON.stringify(capture, null, 2)}\n`);

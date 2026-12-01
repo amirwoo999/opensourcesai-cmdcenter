@@ -33,6 +33,12 @@ npx @opensourcesai/cmdcenter --capture  # raw machine data, handy for bug report
   something, the dashboard says so instead of showing a zero.
 - **Your Ollama models.** Which ones are installed, which are loaded, and how
   much of each is really in VRAM versus pushed out to the CPU.
+- **Your llama.cpp models.** Any `llama-server` running on this machine is
+  found automatically (ports 8080-8083, `LLAMA_ARG_PORT`, or the `--port` of a
+  running llama-server process; add more with `--llamacpp-port 9000,9001`).
+  The dashboard shows each server's models, size, parameters, context window
+  and busy slots, refreshed live. Chat connects to the first one it finds.
+  llama.cpp doesn't report VRAM residency, so that isn't shown for these.
 - **Fit grades.** Which models should run well on your hardware, using the same
   logic as the compatibility checker on [opensourcesai.com](https://opensourcesai.com).
 - **Load and unload.** You can load or unload models Ollama already has. That's
